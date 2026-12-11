@@ -13,6 +13,8 @@ import {
 import { SAMPLE_ACME_SOURCE } from "@/lib/sample-data";
 import { useToast } from "@/components/ui/toast";
 import { ProjectBrief } from "@/lib/types";
+import { KineticTextReveal } from "@/components/ui/kinetic-text-reveal";
+import { AnnotatedText } from "@/components/ui/annotated-text";
 
 interface CreateBriefCanvasProps {
   onBriefGenerated: (brief: ProjectBrief) => void;
@@ -251,10 +253,25 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
             INTAKE CANVAS
           </span>
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-neutral-950 dark:text-white uppercase font-sans">
-            CREATE A BRIEF
+            <KineticTextReveal
+              text="CREATE A BRIEF"
+              splitBy="words"
+              direction="up"
+              distance={14}
+              stagger={0.06}
+              blur
+            />
           </h1>
           <p className="mt-2 text-base sm:text-lg text-neutral-600 dark:text-neutral-300 font-normal">
-            Paste raw client emails, chat threads, or screenshots to extract structured requirements.
+            Paste raw client emails, chat threads, or screenshots to extract{" "}
+            <AnnotatedText
+              variant="underline"
+              color="text-emerald-600/75 dark:text-emerald-400/75"
+              delay={0.35}
+              className="text-neutral-900 dark:text-white font-medium"
+            >
+              structured requirements.
+            </AnnotatedText>
           </p>
         </div>
 

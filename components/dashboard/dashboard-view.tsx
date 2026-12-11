@@ -15,6 +15,7 @@ import {
 import { deleteBrief } from "@/lib/storage";
 import { useToast } from "@/components/ui/toast";
 import { useAuth, getUserDisplayName } from "@/lib/auth-context";
+import { KineticTextReveal } from "@/components/ui/kinetic-text-reveal";
 
 interface DashboardViewProps {
   briefs: ProjectBrief[];
@@ -129,7 +130,14 @@ export function DashboardView({
           </div>
 
           <h1 className="text-3xl sm:text-4xl font-extrabold text-neutral-950 dark:text-white tracking-tight uppercase font-sans">
-            {user ? `WELCOME BACK, ${displayName.toUpperCase()}.` : `${greeting()}.`}
+            <KineticTextReveal
+              text={user ? `WELCOME BACK, ${displayName.toUpperCase()}.` : `${greeting()}.`}
+              splitBy="words"
+              direction="up"
+              distance={12}
+              stagger={0.05}
+              blur
+            />
           </h1>
           <p className="mt-2 text-base sm:text-lg text-neutral-600 dark:text-neutral-300 font-normal">
             Review clarity scores, resolve open questions, and keep client scope aligned.

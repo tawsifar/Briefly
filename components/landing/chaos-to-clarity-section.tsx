@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { AnnotatedText } from "@/components/ui/annotated-text";
 import {
   Check,
   AlertTriangle,
@@ -34,7 +35,23 @@ export function ChaosToClaritySection({ onTryBrief }: { onTryBrief?: () => void 
             The Transformation
           </span>
           <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-neutral-950 dark:text-white uppercase font-sans">
-            FROM CHAOS TO CLARITY.
+            FROM{" "}
+            <AnnotatedText
+              variant="strikethrough"
+              color="text-rose-500/85 dark:text-rose-400/85"
+              delay={0.2}
+              className="text-neutral-500 dark:text-neutral-400"
+            >
+              CHAOS
+            </AnnotatedText>{" "}
+            TO{" "}
+            <AnnotatedText
+              variant="circle"
+              color="text-emerald-600/80 dark:text-emerald-400/80"
+              delay={0.55}
+            >
+              CLARITY.
+            </AnnotatedText>
           </h2>
           <p className="mt-4 text-base sm:text-lg text-neutral-600 dark:text-neutral-300">
             See how the same unformatted client communication seamlessly synthesizes into a rigorous, client-ready project brief.
