@@ -4,6 +4,12 @@ import { SAMPLE_ACME_BRIEF, INITIAL_BRIEFS_LIST } from "./sample-data";
 const STORAGE_KEY = "briefly_project_briefs_v1";
 const ACTIVE_BRIEF_KEY = "briefly_active_brief_id";
 
+export const SAMPLE_BRIEF_IDS = new Set<string>(INITIAL_BRIEFS_LIST.map((b) => b.id));
+
+export function isSampleBriefId(id: string): boolean {
+  return SAMPLE_BRIEF_IDS.has(id);
+}
+
 const listeners = new Set<() => void>();
 
 export function subscribeToBriefs(callback: () => void) {
@@ -37,12 +43,13 @@ export function getStoredBriefs(): ProjectBrief[] {
 
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
+    if (raw === null) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_BRIEFS_LIST));
       cachedBriefs = INITIAL_BRIEFS_LIST;
     } else {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      // Respect an intentionally emptied workspace ([]) instead of resurrecting samples.
+      if (Array.isArray(parsed)) {
         cachedBriefs = parsed;
       } else {
         cachedBriefs = INITIAL_BRIEFS_LIST;
@@ -55,6 +62,27 @@ export function getStoredBriefs(): ProjectBrief[] {
 
   cacheInitialized = true;
   return cachedBriefs;
+}
+
+/** Returns only briefs authored locally by the user (excluding built-in demo samples). */
+export function getUserLocalBriefs(): ProjectBrief[] {
+  return getStoredBriefs().filter((b) => b && b.id && !isSampleBriefId(b.id));
+}
+
+/** Removes user-authored briefs from localStorage (used after cloud migration or sign-out). */
+export function clearUserLocalBriefs(): void {
+  if (typeof window === "undefined") return;
+  const samplesOnly = getStoredBriefs().filter((b) => b && isSampleBriefId(b.id));
+  const nextList = samplesOnly.length > 0 ? samplesOnly : INITIAL_BRIEFS_LIST;
+  cachedBriefs = nextList;
+  cacheInitialized = true;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(nextList));
+    localStorage.setItem(ACTIVE_BRIEF_KEY, SAMPLE_ACME_BRIEF.id);
+  } catch (e) {
+    console.error("Failed to clear user local briefs:", e);
+  }
+  notify();
 }
 
 export function saveBrief(brief: ProjectBrief): ProjectBrief {
@@ -95,7 +123,11 @@ export function deleteBrief(id: string): void {
   const filtered = current.filter((b) => b.id !== id);
   cachedBriefs = filtered;
   cacheInitialized = true;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+  } catch (e) {
+    console.error("Failed to delete brief from localStorage:", e);
+  }
   notify();
 }
 
@@ -106,6 +138,10 @@ export function getActiveBriefId(): string {
 
 export function setActiveBriefId(id: string): void {
   if (typeof window === "undefined") return;
-  localStorage.setItem(ACTIVE_BRIEF_KEY, id);
+  try {
+    localStorage.setItem(ACTIVE_BRIEF_KEY, id);
+  } catch {
+    // ignore
+  }
   notify();
 }

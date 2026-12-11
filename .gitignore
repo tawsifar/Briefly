@@ -10,6 +10,7 @@ coverage/
 .next/
 out/
 build/
+*.tsbuildinfo
 
 # Vercel deployment artifacts
 .vercel
@@ -33,3 +34,7 @@ pnpm-debug.log*
 .DS_Store
 *.pem
 Thumbs.db
+
+# Local AI agent skill caches
+.agents/
+.claude/

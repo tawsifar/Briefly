@@ -5,14 +5,9 @@ import { SignatureHeroVisualization } from "./signature-hero-visualization";
 import { ChaosToClaritySection } from "./chaos-to-clarity-section";
 import {
   ArrowRight,
-  CheckCircle2,
   AlertCircle,
-  HelpCircle,
-  FileCheck2,
   Layers,
-  Sparkles,
   ShieldAlert,
-  ChevronRight,
 } from "lucide-react";
 
 interface LandingViewProps {
@@ -32,8 +27,8 @@ export function LandingView({ onCreateBrief, onViewSampleBrief }: LandingViewPro
       <section className="relative pt-12 pb-16 sm:pt-20 sm:pb-24 overflow-hidden border-b border-neutral-200/80 dark:border-neutral-800">
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
           {/* Large Editorial Headline */}
-          <h1 className="text-xl sm:text-3xl md:text-4xl lg:text-5xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-tight uppercase font-sans text-center max-w-4xl mx-auto">
-            <span className="block whitespace-nowrap">TURN MESSY CLIENT REQUESTS</span>
+          <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-extrabold tracking-tight text-neutral-950 dark:text-white leading-tight uppercase font-sans text-center max-w-4xl mx-auto">
+            <span className="block sm:whitespace-nowrap">TURN MESSY CLIENT REQUESTS</span>
             <span className="block text-neutral-500 dark:text-neutral-400">
               INTO CLEAR PROJECT BRIEFS.
             </span>
@@ -41,7 +36,7 @@ export function LandingView({ onCreateBrief, onViewSampleBrief }: LandingViewPro
 
           {/* Editorial Subheading */}
           <p className="mt-5 sm:mt-6 text-base sm:text-lg text-neutral-600 dark:text-neutral-300 max-w-2xl mx-auto text-center leading-relaxed font-normal">
-            &ldquo;Paste the conversation. Briefly finds the scope, deadlines, ambiguities, risks, questions, and next steps.&rdquo;
+            Paste the conversation. Briefly extracts scope, deadlines, ambiguities, risks, client questions, and next steps in seconds.
           </p>
 
           {/* CTAs */}
@@ -72,7 +67,7 @@ export function LandingView({ onCreateBrief, onViewSampleBrief }: LandingViewPro
           </div>
 
           {/* SIGNATURE BRIEFLY VISUALIZATION */}
-          <SignatureHeroVisualization />
+          <SignatureHeroVisualization onViewSampleBrief={onViewSampleBrief} />
         </div>
       </section>
 
@@ -98,7 +93,11 @@ export function LandingView({ onCreateBrief, onViewSampleBrief }: LandingViewPro
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6 sm:gap-8">
           {/* Card 1 */}
-          <div className="group relative bg-white dark:bg-[#13161F] p-8 rounded-2xl border border-neutral-200/90 dark:border-neutral-800/90 shadow-sm hover:shadow-[0_22px_45px_-12px_rgba(0,0,0,0.22),0_10px_20px_-8px_rgba(0,0,0,0.12)] dark:hover:shadow-[0_25px_55px_-12px_rgba(0,0,0,0.92),0_0_0_1px_rgba(255,255,255,0.14)] hover:-translate-y-2.5 transition-all duration-300 ease-out flex flex-col justify-between overflow-hidden cursor-pointer">
+          <button
+            type="button"
+            onClick={onViewSampleBrief}
+            className="text-left group relative bg-white dark:bg-[#13161F] p-8 rounded-2xl border border-neutral-200/90 dark:border-neutral-800/90 shadow-sm hover:shadow-[0_22px_45px_-12px_rgba(0,0,0,0.22),0_10px_20px_-8px_rgba(0,0,0,0.12)] dark:hover:shadow-[0_25px_55px_-12px_rgba(0,0,0,0.92),0_0_0_1px_rgba(255,255,255,0.14)] hover:-translate-y-2.5 transition-all duration-300 ease-out flex flex-col justify-between overflow-hidden cursor-pointer"
+          >
             <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-transparent via-amber-500/70 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
             <div>
               <div className="flex items-center justify-between mb-6">
@@ -116,19 +115,23 @@ export function LandingView({ onCreateBrief, onViewSampleBrief }: LandingViewPro
                 Detects open-ended phrases like <span className="font-mono px-1.5 py-0.5 rounded bg-amber-500/10 dark:bg-amber-400/10 text-amber-900 dark:text-amber-200 text-xs font-semibold border border-amber-500/20">&ldquo;like Apple&rdquo;</span> or <span className="font-mono px-1.5 py-0.5 rounded bg-amber-500/10 dark:bg-amber-400/10 text-amber-900 dark:text-amber-200 text-xs font-semibold border border-amber-500/20">&ldquo;mid-October&rdquo;</span> and automatically structures clarifying questions before scope creep happens.
               </p>
             </div>
-            <div className="mt-8 pt-4 border-t border-neutral-100 dark:border-neutral-800/80 flex items-center justify-between text-xs">
+            <div className="mt-8 pt-4 border-t border-neutral-100 dark:border-neutral-800/80 flex items-center justify-between text-xs w-full">
               <span className="font-mono font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500 text-[11px]">
                 01 / CLARITY ENGINE
               </span>
               <span className="font-semibold text-neutral-900 dark:text-white flex items-center gap-1 group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
-                <span>View Rule</span>
+                <span>See in Sample</span>
                 <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Card 2 */}
-          <div className="group relative bg-white dark:bg-[#13161F] p-8 rounded-2xl border border-neutral-200/90 dark:border-neutral-800/90 shadow-sm hover:shadow-[0_22px_45px_-12px_rgba(0,0,0,0.22),0_10px_20px_-8px_rgba(0,0,0,0.12)] dark:hover:shadow-[0_25px_55px_-12px_rgba(0,0,0,0.92),0_0_0_1px_rgba(255,255,255,0.14)] hover:-translate-y-2.5 transition-all duration-300 ease-out flex flex-col justify-between overflow-hidden cursor-pointer">
+          <button
+            type="button"
+            onClick={onViewSampleBrief}
+            className="text-left group relative bg-white dark:bg-[#13161F] p-8 rounded-2xl border border-neutral-200/90 dark:border-neutral-800/90 shadow-sm hover:shadow-[0_22px_45px_-12px_rgba(0,0,0,0.22),0_10px_20px_-8px_rgba(0,0,0,0.12)] dark:hover:shadow-[0_25px_55px_-12px_rgba(0,0,0,0.92),0_0_0_1px_rgba(255,255,255,0.14)] hover:-translate-y-2.5 transition-all duration-300 ease-out flex flex-col justify-between overflow-hidden cursor-pointer"
+          >
             <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-transparent via-blue-500/70 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
             <div>
               <div className="flex items-center justify-between mb-6">
@@ -143,22 +146,26 @@ export function LandingView({ onCreateBrief, onViewSampleBrief }: LandingViewPro
                 Enforce Scope Boundaries
               </h3>
               <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed font-normal">
-                Organizes unstructured requests into <span className="font-semibold text-neutral-900 dark:text-white">Confirmed Scope</span>, items requiring clarification, and <span className="font-mono px-1.5 py-0.5 rounded bg-blue-500/10 dark:bg-blue-400/10 text-blue-900 dark:text-blue-200 text-xs font-semibold border border-blue-500/20">Phase 2 Defers</span> - so both sides agree on exact contract boundaries.
+                Organizes unstructured requests into <span className="font-semibold text-neutral-900 dark:text-white">Confirmed Scope</span>, items requiring clarification, and <span className="font-mono px-1.5 py-0.5 rounded bg-blue-500/10 dark:bg-blue-400/10 text-blue-900 dark:text-blue-200 text-xs font-semibold border border-blue-500/20">Phase 2 Defers</span> so both sides agree on exact contract boundaries.
               </p>
             </div>
-            <div className="mt-8 pt-4 border-t border-neutral-100 dark:border-neutral-800/80 flex items-center justify-between text-xs">
+            <div className="mt-8 pt-4 border-t border-neutral-100 dark:border-neutral-800/80 flex items-center justify-between text-xs w-full">
               <span className="font-mono font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500 text-[11px]">
                 02 / SCOPE CONTROL
               </span>
               <span className="font-semibold text-neutral-900 dark:text-white flex items-center gap-1 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                <span>View Hierarchy</span>
+                <span>Inspect Matrix</span>
                 <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
               </span>
             </div>
-          </div>
+          </button>
 
           {/* Card 3 */}
-          <div className="group relative bg-white dark:bg-[#13161F] p-8 rounded-2xl border border-neutral-200/90 dark:border-neutral-800/90 shadow-sm hover:shadow-[0_22px_45px_-12px_rgba(0,0,0,0.22),0_10px_20px_-8px_rgba(0,0,0,0.12)] dark:hover:shadow-[0_25px_55px_-12px_rgba(0,0,0,0.92),0_0_0_1px_rgba(255,255,255,0.14)] hover:-translate-y-2.5 transition-all duration-300 ease-out flex flex-col justify-between overflow-hidden cursor-pointer">
+          <button
+            type="button"
+            onClick={onCreateBrief}
+            className="text-left group relative bg-white dark:bg-[#13161F] p-8 rounded-2xl border border-neutral-200/90 dark:border-neutral-800/90 shadow-sm hover:shadow-[0_22px_45px_-12px_rgba(0,0,0,0.22),0_10px_20px_-8px_rgba(0,0,0,0.12)] dark:hover:shadow-[0_25px_55px_-12px_rgba(0,0,0,0.92),0_0_0_1px_rgba(255,255,255,0.14)] hover:-translate-y-2.5 transition-all duration-300 ease-out flex flex-col justify-between overflow-hidden cursor-pointer"
+          >
             <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-transparent via-emerald-500/70 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
             <div>
               <div className="flex items-center justify-between mb-6">
@@ -173,19 +180,19 @@ export function LandingView({ onCreateBrief, onViewSampleBrief }: LandingViewPro
                 Ready-to-Send Inquiries
               </h3>
               <p className="text-xs sm:text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed font-normal">
-                Generates <span className="font-semibold text-neutral-900 dark:text-white">polite, professional inquiries</span> crafted to copy-paste straight into Slack or email - resolving open assumptions without friction or delay.
+                Generates <span className="font-semibold text-neutral-900 dark:text-white">polite, professional inquiries</span> crafted to copy-paste straight into Slack or email, resolving open assumptions without friction or delay.
               </p>
             </div>
-            <div className="mt-8 pt-4 border-t border-neutral-100 dark:border-neutral-800/80 flex items-center justify-between text-xs">
+            <div className="mt-8 pt-4 border-t border-neutral-100 dark:border-neutral-800/80 flex items-center justify-between text-xs w-full">
               <span className="font-mono font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-500 text-[11px]">
                 03 / CLIENT COMM
               </span>
               <span className="font-semibold text-neutral-900 dark:text-white flex items-center gap-1 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
-                <span>View Templates</span>
+                <span>Try on Your Message</span>
                 <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
               </span>
             </div>
-          </div>
+          </button>
         </div>
       </section>
     </div>

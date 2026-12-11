@@ -1,5 +1,17 @@
-import { getGeminiClient, getModelName } from "./gemini";
+import {
+  getModelName,
+  getOcrModelName,
+  hasConfiguredGeminiKey,
+  generateContentWithRetry,
+  formatAiErrorReason,
+} from "./gemini";
+import {
+  hasConfiguredGroqKey,
+  generateWithGroq,
+  GROQ_BRIEF_JSON_CONTRACT,
+} from "./groq";
 import { z } from "zod";
+import { Type } from "@google/genai";
 import {
   geminiBrieflyResponseSchema,
   BrieflyOutputSchema,
@@ -55,14 +67,12 @@ export async function extractTextFromAttachments(
   const validFiles = (files || []).filter((f) => f.dataBase64 && f.mimeType);
   if (validFiles.length === 0) return "";
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+  if (!hasConfiguredGeminiKey()) {
     return validFiles.map((f) => `[Attachment: ${f.name}]`).join("\n\n");
   }
 
   try {
-    const ai = getGeminiClient();
-    const modelName = getModelName();
+    const ocrModel = getOcrModelName();
 
     const contents: Array<string | { inlineData: { mimeType: string; data: string } }> = [];
     for (const file of validFiles) {
@@ -77,13 +87,16 @@ export async function extractTextFromAttachments(
     }
     contents.push(DOCUMENT_OCR_TRANSCRIPTION_PROMPT);
 
-    const response = await ai.models.generateContent({
-      model: modelName,
-      contents,
-      config: {
-        temperature: 0.1,
+    const response = await generateContentWithRetry(
+      {
+        model: ocrModel,
+        contents,
+        config: {
+          temperature: 0.1,
+        },
       },
-    });
+      { timeoutMs: 18_000 }
+    );
 
     const transcribed = response.text?.trim();
     if (transcribed && transcribed.length > 0) {
@@ -125,61 +138,99 @@ export async function generateBrief(input: GenerateBriefInput): Promise<{
   }
 
   const sourceText = canonicalSourceText;
+  const ocrSucceeded = Boolean(
+    attachmentTranscript && !attachmentTranscript.startsWith("[Attachment:")
+  );
   let rawOutput: BrieflyOutput;
 
-  const apiKey = process.env.GEMINI_API_KEY;
   // Why the offline generator was used, if it was. Shown on the brief (BUG-14).
   let fallbackReason: string | null = null;
+  let generatedOutput: BrieflyOutput | null = null;
 
-  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+  const hasGemini = hasConfiguredGeminiKey();
+  const hasGroq = hasConfiguredGroqKey();
+
+  if (!hasGemini && !hasGroq) {
     console.warn("GEMINI_API_KEY not configured. Using grounded deterministic extraction.");
     fallbackReason = "GEMINI_API_KEY is not set on the server";
     rawOutput = generateGroundedFallback(sourceText, input.projectNameHint, createdDateStr, weekdayStr);
   } else {
-    try {
-      const ai = getGeminiClient();
-      const modelName = getModelName();
-      const promptText = buildExtractionPrompt(
-        sourceText,
-        input.projectNameHint,
-        createdDateStr,
-        weekdayStr
-      );
+    const promptText = buildExtractionPrompt(
+      sourceText,
+      input.projectNameHint,
+      createdDateStr,
+      weekdayStr
+    );
 
-      const contents: Array<string | { inlineData: { mimeType: string; data: string } }> = [];
-      if (input.files && input.files.length > 0) {
-        for (const file of input.files) {
-          if (file.dataBase64) {
-            contents.push({
-              inlineData: {
-                mimeType: file.mimeType,
-                data: file.dataBase64,
-              },
-            });
+    // 1. Primary provider: Google Gemini
+    if (hasGemini) {
+      try {
+        const modelName = getModelName();
+        const contents: Array<string | { inlineData: { mimeType: string; data: string } }> = [];
+        // Avoid sending raw binary images/PDFs twice when OCR already transcribed them verbatim.
+        if (!ocrSucceeded && input.files && input.files.length > 0) {
+          for (const file of input.files) {
+            if (file.dataBase64) {
+              contents.push({
+                inlineData: {
+                  mimeType: file.mimeType,
+                  data: file.dataBase64,
+                },
+              });
+            }
           }
         }
+        contents.push(promptText);
+
+        const response = await generateContentWithRetry(
+          {
+            model: modelName,
+            contents,
+            config: {
+              systemInstruction: SYSTEM_INTAKE_ANALYST_PROMPT,
+              responseMimeType: "application/json",
+              responseSchema: geminiBrieflyResponseSchema,
+              temperature: 0.15,
+            },
+          },
+          { timeoutMs: 20_000 }
+        );
+
+        const responseText = response.text;
+        if (!responseText) throw new Error("Empty response from Gemini model.");
+
+        const parsedJson = JSON.parse(responseText.trim());
+        generatedOutput = BrieflyOutputSchema.parse(parsedJson) as BrieflyOutput;
+      } catch (error) {
+        console.error("Gemini API call failed:", error);
+        fallbackReason = formatAiErrorReason(error);
       }
-      contents.push(promptText);
+    }
 
-      const response = await ai.models.generateContent({
-        model: modelName,
-        contents,
-        config: {
-          systemInstruction: SYSTEM_INTAKE_ANALYST_PROMPT,
-          responseMimeType: "application/json",
-          responseSchema: geminiBrieflyResponseSchema,
+    // 2. Cross-provider failover: Groq
+    if (!generatedOutput && hasGroq) {
+      try {
+        console.warn("Failing over to Groq for structured brief generation.");
+        const groqText = await generateWithGroq({
+          systemPrompt: `${SYSTEM_INTAKE_ANALYST_PROMPT}\n\n${GROQ_BRIEF_JSON_CONTRACT}`,
+          userPrompt: promptText,
+          jsonMode: true,
           temperature: 0.15,
-        },
-      });
+          timeoutMs: 20_000,
+        });
+        const parsedJson = JSON.parse(groqText);
+        generatedOutput = BrieflyOutputSchema.parse(parsedJson) as BrieflyOutput;
+        fallbackReason = null;
+      } catch (groqError) {
+        console.error("Groq failover also failed:", groqError);
+        fallbackReason = fallbackReason || formatAiErrorReason(groqError);
+      }
+    }
 
-      const responseText = response.text;
-      if (!responseText) throw new Error("Empty response from Gemini model.");
-
-      const parsedJson = JSON.parse(responseText.trim());
-      rawOutput = BrieflyOutputSchema.parse(parsedJson) as BrieflyOutput;
-    } catch (error) {
-      console.error("Gemini API call failed, falling back to grounded parser:", error);
-      fallbackReason = `the Gemini request failed (${error instanceof Error ? error.message.slice(0, 160) : "unknown error"})`;
+    // 3. Final safety net: Grounded deterministic parser
+    if (generatedOutput) {
+      rawOutput = generatedOutput;
+    } else {
       rawOutput = generateGroundedFallback(sourceText, input.projectNameHint, createdDateStr, weekdayStr);
     }
   }
@@ -800,15 +851,89 @@ export function getReferenceAirbnbBrief(
 
 type RegenSection = "questions" | "summary" | "scope" | "risks" | "next_steps" | "deliverables" | "ambiguities";
 
-// Output key and Zod shape per section, reusing the main schema (BUG-20).
-const SECTION_SCHEMAS: Record<RegenSection, { key: string; schema: z.ZodTypeAny }> = {
-  deliverables: { key: "deliverables", schema: z.array(DeliverableItemSchema) },
-  ambiguities: { key: "ambiguities", schema: z.array(AmbiguityItemSchema) },
-  questions: { key: "questions", schema: z.array(QuestionItemSchema) },
-  risks: { key: "risks", schema: z.array(RiskItemSchema) },
-  summary: { key: "summary", schema: SummarySectionSchema },
-  scope: { key: "outOfScope", schema: z.array(OutOfScopeItemSchema) },
-  next_steps: { key: "next_steps", schema: z.array(z.object({ id: z.string(), step: z.string(), priority: z.enum(["high", "medium", "low"]) })) },
+// Output key, Zod shape, and Gemini responseSchema per section (guarantees exact JSON field names).
+const SECTION_SCHEMAS: Record<
+  RegenSection,
+  { key: string; schema: z.ZodTypeAny; geminiSchema: Record<string, unknown> }
+> = {
+  deliverables: {
+    key: "deliverables",
+    schema: z.array(DeliverableItemSchema),
+    geminiSchema: {
+      type: Type.OBJECT,
+      properties: { deliverables: geminiBrieflyResponseSchema.properties.deliverables },
+      required: ["deliverables"],
+    },
+  },
+  ambiguities: {
+    key: "ambiguities",
+    schema: z.array(AmbiguityItemSchema),
+    geminiSchema: {
+      type: Type.OBJECT,
+      properties: { ambiguities: geminiBrieflyResponseSchema.properties.ambiguities },
+      required: ["ambiguities"],
+    },
+  },
+  questions: {
+    key: "questions",
+    schema: z.array(QuestionItemSchema),
+    geminiSchema: {
+      type: Type.OBJECT,
+      properties: { questions: geminiBrieflyResponseSchema.properties.questions },
+      required: ["questions"],
+    },
+  },
+  risks: {
+    key: "risks",
+    schema: z.array(RiskItemSchema),
+    geminiSchema: {
+      type: Type.OBJECT,
+      properties: { risks: geminiBrieflyResponseSchema.properties.risks },
+      required: ["risks"],
+    },
+  },
+  summary: {
+    key: "summary",
+    schema: SummarySectionSchema,
+    geminiSchema: {
+      type: Type.OBJECT,
+      properties: { summary: geminiBrieflyResponseSchema.properties.summary },
+      required: ["summary"],
+    },
+  },
+  scope: {
+    key: "outOfScope",
+    schema: z.array(OutOfScopeItemSchema),
+    geminiSchema: {
+      type: Type.OBJECT,
+      properties: { outOfScope: geminiBrieflyResponseSchema.properties.outOfScope },
+      required: ["outOfScope"],
+    },
+  },
+  next_steps: {
+    key: "next_steps",
+    schema: z.array(
+      z.object({ id: z.string(), step: z.string(), priority: z.enum(["high", "medium", "low"]) })
+    ),
+    geminiSchema: {
+      type: Type.OBJECT,
+      properties: {
+        next_steps: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              id: { type: Type.STRING },
+              step: { type: Type.STRING },
+              priority: { type: Type.STRING, enum: ["high", "medium", "low"] },
+            },
+            required: ["id", "step", "priority"],
+          },
+        },
+      },
+      required: ["next_steps"],
+    },
+  },
 };
 
 export type RegenerateResult = { ok: true; data: Record<string, unknown> } | { ok: false; status: number; error: string };
@@ -836,35 +961,67 @@ export async function regenerateBriefSection(
   const spec = SECTION_SCHEMAS[section];
   if (!spec) return { ok: false, status: 400, error: `Unknown section "${section}".` };
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+  const hasGemini = hasConfiguredGeminiKey();
+  const hasGroq = hasConfiguredGroqKey();
+
+  if (!hasGemini && !hasGroq) {
     return { ok: false, status: 503, error: "Section regeneration needs GEMINI_API_KEY on the server." };
   }
 
-  const ai = getGeminiClient();
-  const modelName = getModelName();
   const prompt = buildSectionRegenerationPrompt(section, sourceText, currentBriefContext, createdDateStr, spec.key);
 
-  try {
-    const response = await ai.models.generateContent({
-      model: modelName,
-      contents: prompt,
-      config: {
-        systemInstruction: SYSTEM_INTAKE_ANALYST_PROMPT,
-        responseMimeType: "application/json",
-        temperature: 0.2,
-      },
-    });
+  if (hasGemini) {
+    try {
+      const response = await generateContentWithRetry(
+        {
+          model: getModelName(),
+          contents: prompt,
+          config: {
+            systemInstruction: SYSTEM_INTAKE_ANALYST_PROMPT,
+            responseMimeType: "application/json",
+            responseSchema: spec.geminiSchema,
+            temperature: 0.2,
+          },
+        },
+        { timeoutMs: 18_000 }
+      );
 
-    const responseText = response.text;
-    if (!responseText) throw new Error("Empty response from Gemini.");
-    const parsed = JSON.parse(responseText.trim());
-    const validated = spec.schema.parse(parsed?.[spec.key]);
-    return { ok: true, data: { [spec.key]: cleanRegenerated(validated, sourceText) } };
-  } catch (error) {
-    console.error("Failed to regenerate section:", error);
-    return { ok: false, status: 502, error: "The AI could not regenerate this section. Please try again." };
+      const responseText = response.text;
+      if (!responseText) throw new Error("Empty response from Gemini.");
+      const parsed = JSON.parse(responseText.trim());
+      const validated = spec.schema.parse(parsed?.[spec.key]);
+      return { ok: true, data: { [spec.key]: cleanRegenerated(validated, sourceText) } };
+    } catch (error) {
+      console.error("Gemini section regeneration failed:", error);
+    }
   }
+
+  if (hasGroq) {
+    try {
+      const compactContext = currentBriefContext.slice(0, 2500);
+      const compactPrompt = buildSectionRegenerationPrompt(
+        section,
+        sourceText,
+        compactContext,
+        createdDateStr,
+        spec.key
+      );
+      const groqText = await generateWithGroq({
+        systemPrompt: `${SYSTEM_INTAKE_ANALYST_PROMPT}\n\n${GROQ_BRIEF_JSON_CONTRACT}`,
+        userPrompt: `${compactPrompt}\n\nStrictly return ONLY {"${spec.key}": ...} using the exact field names in the JSON contract.`,
+        jsonMode: true,
+        temperature: 0.2,
+        timeoutMs: 16_000,
+      });
+      const parsed = JSON.parse(groqText);
+      const validated = spec.schema.parse(parsed?.[spec.key]);
+      return { ok: true, data: { [spec.key]: cleanRegenerated(validated, sourceText) } };
+    } catch (groqError) {
+      console.error("Groq section regeneration failover failed:", groqError);
+    }
+  }
+
+  return { ok: false, status: 502, error: "The AI could not regenerate this section. Please try again." };
 }
 
 /** Deterministic client-facing Markdown: no risks, no scores (BUG-21). */
@@ -900,19 +1057,44 @@ export function buildClientReadyMarkdown(brief: ProjectBrief): string {
 }
 
 export async function generateClientReadyDocument(brief: ProjectBrief): Promise<string> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") return buildClientReadyMarkdown(brief);
+  const hasGemini = hasConfiguredGeminiKey();
+  const hasGroq = hasConfiguredGroqKey();
+  if (!hasGemini && !hasGroq) return buildClientReadyMarkdown(brief);
 
-  try {
-    const ai = getGeminiClient();
-    const response = await ai.models.generateContent({
-      model: getModelName(),
-      contents: buildClientReadyPrompt(JSON.stringify(brief)),
-      config: { temperature: 0.3 },
-    });
-    return response.text?.trim() || buildClientReadyMarkdown(brief);
-  } catch (error) {
-    console.error("Failed to generate client-ready document:", error);
-    return buildClientReadyMarkdown(brief);
+  const clientPrompt = buildClientReadyPrompt(JSON.stringify(brief));
+
+  if (hasGemini) {
+    try {
+      const response = await generateContentWithRetry(
+        {
+          model: getOcrModelName(),
+          contents: clientPrompt,
+          config: { temperature: 0.3 },
+        },
+        { timeoutMs: 12_000 }
+      );
+      const text = response.text?.trim();
+      if (text) return text;
+    } catch (error) {
+      console.error("Gemini client-ready generation failed:", error);
+    }
   }
+
+  if (hasGroq) {
+    try {
+      const text = await generateWithGroq({
+        systemPrompt: "You are Briefly's Executive Communications Specialist. Output clean client-ready Markdown only.",
+        userPrompt: clientPrompt,
+        jsonMode: false,
+        temperature: 0.3,
+        timeoutMs: 10_000,
+        model: "openai/gpt-oss-20b",
+      });
+      if (text) return text;
+    } catch (groqError) {
+      console.error("Groq client-ready failover failed:", groqError);
+    }
+  }
+
+  return buildClientReadyMarkdown(brief);
 }

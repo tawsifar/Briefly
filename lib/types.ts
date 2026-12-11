@@ -251,6 +251,8 @@ export interface ProjectBrief {
   client_ready_overview?: string;
   version?: number;
   prompt_version?: string;
+  is_shared?: boolean;
+  shared_at?: string | null;
 }
 
 export function formatStandardDate(dateInput?: string | number | Date | null): string {

@@ -5,15 +5,12 @@ import { ProjectBrief } from "@/lib/types";
 import {
   Plus,
   Search,
-  FileText,
-  CheckCircle2,
-  AlertCircle,
-  Clock,
   ArrowRight,
   Trash2,
   Loader2,
   Cloud,
   HardDrive,
+  Globe,
 } from "lucide-react";
 import { deleteBrief } from "@/lib/storage";
 import { useToast } from "@/components/ui/toast";
@@ -59,11 +56,12 @@ export function DashboardView({
   onDeleteBrief,
   loading = false,
 }: DashboardViewProps) {
-  const { user } = useAuth();
+  const { user, openAuthModal, isConfigured } = useAuth();
   const { showToast } = useToast();
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<"all" | "complete" | "needs_review">("all");
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const displayName = getUserDisplayName(user);
 
@@ -82,9 +80,10 @@ export function DashboardView({
     return (titleMatch || summaryMatch) && matchesStatus;
   });
 
-  const handleDelete = async (e: React.MouseEvent, id: string) => {
+  const handleConfirmDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     setDeletingId(id);
+    setConfirmDeleteId(null);
     try {
       if (onDeleteBrief) {
         await onDeleteBrief(id);
@@ -93,8 +92,9 @@ export function DashboardView({
         onRefreshBriefs?.();
       }
       showToast("Brief removed from workspace");
-    } catch (err: any) {
-      showToast(err.message || "Failed to delete brief", "error");
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to delete brief";
+      showToast(message, "error");
     } finally {
       setDeletingId(null);
     }
@@ -105,7 +105,7 @@ export function DashboardView({
       {/* Dashboard Headline & Subtitle */}
       <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-6 pb-8 border-b border-neutral-200/80 dark:border-neutral-800">
         <div>
-          <div className="flex items-center gap-3 mb-1.5">
+          <div className="flex flex-wrap items-center gap-2.5 mb-1.5">
             <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-neutral-400 dark:text-neutral-500">
               PROJECT INTAKE DASHBOARD
             </span>
@@ -113,13 +113,18 @@ export function DashboardView({
               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-mono font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                 <Cloud className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                Cloud Memory Active
+                Cloud Sync Active
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-medium bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-400 border border-neutral-200 dark:border-neutral-700">
+              <button
+                type="button"
+                onClick={() => isConfigured && openAuthModal("signin")}
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-medium bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 text-neutral-600 dark:text-neutral-300 border border-neutral-200 dark:border-neutral-700 transition-colors cursor-pointer"
+                title="Sign in to sync briefs to cloud and share client links"
+              >
                 <HardDrive className="w-3 h-3 text-neutral-400" />
-                Local Workspace
-              </span>
+                <span>Local Workspace · Sign in to sync</span>
+              </button>
             )}
           </div>
 
@@ -127,7 +132,7 @@ export function DashboardView({
             {user ? `WELCOME BACK, ${displayName.toUpperCase()}.` : `${greeting()}.`}
           </h1>
           <p className="mt-2 text-base sm:text-lg text-neutral-600 dark:text-neutral-300 font-normal">
-            &ldquo;Let&apos;s make the messy parts clear.&rdquo;
+            Review clarity scores, resolve open questions, and keep client scope aligned.
           </p>
         </div>
 
@@ -226,7 +231,6 @@ export function DashboardView({
         ) : (
           <div className="divide-y divide-neutral-200/80 dark:divide-neutral-800 bg-white dark:bg-[#13161F] rounded-2xl border border-neutral-200/90 dark:border-neutral-800 shadow-2xs overflow-hidden">
             {filtered.map((brief) => {
-              // Structured lists are the current source of truth; legacy arrays go stale after edits (BUG-24).
               const questionCount =
                 brief.structuredQuestions?.length ?? brief.questions?.length ?? 0;
               const questionLabel =
@@ -256,6 +260,8 @@ export function DashboardView({
                     : brief.source_text
                   : "No summary available.");
 
+              const isConfirming = confirmDeleteId === brief.id;
+
               return (
                 <div
                   key={brief.id}
@@ -264,7 +270,7 @@ export function DashboardView({
                 >
                   {/* Title & Summary */}
                   <div className="space-y-1.5 max-w-xl">
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-base sm:text-lg font-bold text-neutral-950 dark:text-white group-hover:text-neutral-800 dark:group-hover:text-neutral-200 tracking-tight">
                         {brief.title}
                       </h3>
@@ -277,6 +283,12 @@ export function DashboardView({
                       >
                         {isComplete ? "Evidence checked" : "Needs Review"}
                       </span>
+                      {brief.is_shared && (
+                        <span className="inline-flex items-center gap-1 text-[9px] uppercase font-mono font-bold px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/50 dark:text-blue-300 dark:border-blue-800">
+                          <Globe className="w-2.5 h-2.5" />
+                          Shared
+                        </span>
+                      )}
                     </div>
 
                     <p className="text-xs text-neutral-600 dark:text-neutral-300 line-clamp-1">
@@ -285,8 +297,8 @@ export function DashboardView({
                   </div>
 
                   {/* Metrics Column */}
-                  <div className="flex items-center gap-4 sm:gap-6 text-xs text-neutral-600 dark:text-neutral-400 font-mono shrink-0">
-                    <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-4 sm:gap-5 text-xs text-neutral-600 dark:text-neutral-400 font-mono shrink-0">
+                    <div className="flex items-center gap-2.5 sm:gap-3 flex-wrap">
                       <span className="font-bold text-neutral-950 dark:text-white">
                         {clarityPct}% clear
                       </span>
@@ -308,20 +320,52 @@ export function DashboardView({
                       {timeString}
                     </div>
 
-                    <div className="flex items-center gap-2 pl-2 border-l border-neutral-200 dark:border-neutral-800">
-                      <button
-                        onClick={(e) => handleDelete(e, brief.id)}
-                        disabled={deletingId === brief.id}
-                        className="p-1.5 text-neutral-300 dark:text-neutral-600 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer disabled:opacity-50"
-                        title="Delete brief"
-                      >
-                        {deletingId === brief.id ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Trash2 className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                      <ArrowRight className="w-4 h-4 text-neutral-400 dark:text-neutral-500 group-hover:text-neutral-900 dark:group-hover:text-white group-hover:translate-x-0.5 transition-all" />
+                    <div
+                      className="flex items-center gap-1.5 pl-2 border-l border-neutral-200 dark:border-neutral-800"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {isConfirming ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={(e) => handleConfirmDelete(e, brief.id)}
+                            className="px-2 py-1 text-[10px] font-sans font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-md cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-2 py-1 text-[10px] font-sans font-medium text-neutral-500 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(brief.id)}
+                            disabled={deletingId === brief.id}
+                            className="p-1.5 text-neutral-300 dark:text-neutral-600 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer disabled:opacity-50"
+                            title="Delete brief"
+                          >
+                            {deletingId === brief.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSelectBrief(brief)}
+                            aria-label={`Open ${brief.title}`}
+                            className="p-0.5 cursor-pointer"
+                          >
+                            <ArrowRight className="w-4 h-4 text-neutral-400 dark:text-neutral-500 group-hover:text-neutral-900 dark:group-hover:text-white group-hover:translate-x-0.5 transition-all" />
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

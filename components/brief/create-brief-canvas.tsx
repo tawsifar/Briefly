@@ -7,20 +7,12 @@ import {
   UploadCloud,
   Image as ImageIcon,
   Sparkles,
-  ArrowRight,
   X,
-  CheckCircle2,
-  AlertTriangle,
-  Clock,
-  Layers,
-  HelpCircle,
-  ShieldAlert,
   Check,
 } from "lucide-react";
 import { SAMPLE_ACME_SOURCE } from "@/lib/sample-data";
 import { useToast } from "@/components/ui/toast";
 import { ProjectBrief } from "@/lib/types";
-import { saveBrief } from "@/lib/storage";
 
 interface CreateBriefCanvasProps {
   onBriefGenerated: (brief: ProjectBrief) => void;
@@ -37,6 +29,9 @@ interface UploadedFileItem {
   dataBase64?: string;
 }
 
+const MAX_FILES = 5;
+const MAX_TOTAL_BYTES = 4 * 1024 * 1024; // 4 MB budget (safe under Vercel serverless limit)
+
 const VERTICAL_PROCESSING_STAGES = [
   { id: "01", label: "Reading source & OCR", detail: "Transcribing documents, extracting OCR, and normalizing..." },
   { id: "02", label: "Finding requirements", detail: "Isolating confirmed features & technical expectations..." },
@@ -52,6 +47,7 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
   const [sourceText, setSourceText] = useState<string>("");
   const [projectNameHint, setProjectNameHint] = useState<string>("");
   const [files, setFiles] = useState<UploadedFileItem[]>([]);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [currentStage, setCurrentStage] = useState<number>(0);
 
@@ -63,45 +59,113 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
     showToast("Loaded ACME client message sample");
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const uploaded = e.target.files;
-    if (!uploaded || uploaded.length === 0) return;
+  const processFileList = (incoming: FileList | File[]) => {
+    const fileArray = Array.from(incoming);
+    if (fileArray.length === 0) return;
 
-    Array.from(uploaded).forEach((file) => {
-      // Word files are ZIP archives; reading them as text pastes binary junk (BUG-34).
-      if (/\.docx?$/i.test(file.name) || file.type.includes("officedocument") || file.type === "application/msword") {
-        showToast(`${file.name}: Word files are not supported yet. Save it as PDF or paste the text.`, "error");
+    const currentBytes = files.reduce((sum, f) => sum + f.size, 0);
+    let runningBytes = currentBytes;
+    let runningCount = files.length;
+
+    fileArray.forEach((file) => {
+      if (
+        /\.docx?$/i.test(file.name) ||
+        file.type.includes("officedocument") ||
+        file.type === "application/msword"
+      ) {
+        showToast(
+          `${file.name}: Word files are not supported yet. Export as PDF or paste the text.`,
+          "error"
+        );
         return;
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const base64 = typeof reader.result === "string" ? reader.result.split(",")[1] : undefined;
-        setFiles((prev) => [
-          ...prev,
-          {
-            id: `file_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-            name: file.name,
-            size: file.size,
-            type: file.type || "application/octet-stream",
-            dataBase64: base64,
-          },
-        ]);
-        showToast(`Added ${file.name}`);
-      };
 
-      if (file.type.startsWith("image/") || file.type === "application/pdf") {
+      const isBinary = file.type.startsWith("image/") || file.type === "application/pdf";
+
+      if (isBinary) {
+        if (runningCount >= MAX_FILES) {
+          showToast(`Maximum ${MAX_FILES} attachments allowed per brief.`, "error");
+          return;
+        }
+        if (runningBytes + file.size > MAX_TOTAL_BYTES) {
+          showToast(
+            `${file.name} exceeds the 4 MB total upload limit. Compress the file or paste text instead.`,
+            "error"
+          );
+          return;
+        }
+        runningCount += 1;
+        runningBytes += file.size;
+
+        const reader = new FileReader();
+        reader.onload = () => {
+          const base64 =
+            typeof reader.result === "string" ? reader.result.split(",")[1] : undefined;
+          setFiles((prev) => [
+            ...prev,
+            {
+              id: `file_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+              name: file.name,
+              size: file.size,
+              type: file.type || "application/octet-stream",
+              dataBase64: base64,
+            },
+          ]);
+          showToast(`Added ${file.name}`);
+        };
         reader.readAsDataURL(file);
-      } else {
+      } else if (
+        file.type.startsWith("text/") ||
+        /\.(txt|md|markdown|csv|json)$/i.test(file.name)
+      ) {
+        if (file.size > 512 * 1024) {
+          showToast(`${file.name} is too large for text import (max 512 KB).`, "error");
+          return;
+        }
         const textReader = new FileReader();
         textReader.onload = () => {
           if (typeof textReader.result === "string") {
-            setSourceText((prev) => (prev ? `${prev}\n\n${textReader.result}` : (textReader.result as string)));
+            const textContent = textReader.result;
+            setSourceText((prev) => (prev ? `${prev}\n\n${textContent}` : textContent));
             showToast(`Imported text from ${file.name}`);
           }
         };
         textReader.readAsText(file);
+      } else {
+        showToast(
+          `${file.name}: Unsupported format. Upload PDF, PNG, JPG, WEBP, TXT, or MD.`,
+          "error"
+        );
       }
     });
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files) {
+      processFileList(e.target.files);
+    }
+    e.target.value = "";
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isDragging) setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      processFileList(e.dataTransfer.files);
+    }
   };
 
   const handleRemoveFile = (id: string) => {
@@ -128,7 +192,6 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
     }, 850);
 
     const now = new Date();
-    // Local calendar day, so it matches the local weekday below.
     const createdDate = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
       .map((n) => String(n).padStart(2, "0"))
       .join("-");
@@ -155,7 +218,6 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
       clearInterval(interval);
 
       if (!res.ok) {
-        // Error pages (413/504) may be HTML, not JSON (BUG-22).
         const errData = await res.json().catch(() => ({}));
         throw new Error(errData.error || `Failed to analyze brief (HTTP ${res.status}).`);
       }
@@ -163,19 +225,20 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
       const data = await res.json();
       const brief = data.brief as ProjectBrief;
 
-      saveBrief(brief);
       setCurrentStage(VERTICAL_PROCESSING_STAGES.length - 1);
 
       setTimeout(() => {
         setIsProcessing(false);
         showToast("Brief constructed successfully!");
         onBriefGenerated(brief);
-      }, 500);
-    } catch (err: any) {
+      }, 450);
+    } catch (err: unknown) {
       clearInterval(interval);
       setIsProcessing(false);
       console.error("Extraction error:", err);
-      showToast(err.message || "Failed to process brief. Please retry.", "error");
+      const message =
+        err instanceof Error ? err.message : "Failed to process brief. Please retry.";
+      showToast(message, "error");
     }
   };
 
@@ -191,7 +254,7 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
             CREATE A BRIEF
           </h1>
           <p className="mt-2 text-base sm:text-lg text-neutral-600 dark:text-neutral-300 font-normal">
-            &ldquo;Bring us the messy stuff.&rdquo;
+            Paste raw client emails, chat threads, or screenshots to extract structured requirements.
           </p>
         </div>
 
@@ -209,13 +272,14 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
 
       {/* Main Canvas Container */}
       <div className="bg-white dark:bg-[#13161F] rounded-2xl border border-neutral-200/90 dark:border-neutral-800 shadow-xs overflow-hidden">
-        {/* Top Control Bar: [ Paste text ] [ Upload file ] [ Upload image ] */}
+        {/* Top Control Bar */}
         <div className="p-4 sm:p-5 border-b border-neutral-200/80 dark:border-neutral-800 bg-neutral-50/50 dark:bg-[#161922] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="inline-flex p-1 bg-neutral-200/70 dark:bg-neutral-800 rounded-xl text-xs font-medium text-neutral-600 dark:text-neutral-400">
             <button
               id="tab-paste-text"
+              type="button"
               onClick={() => setActiveTab("paste")}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all ${
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
                 activeTab === "paste"
                   ? "bg-white dark:bg-[#1E2330] text-neutral-950 dark:text-white font-semibold shadow-xs"
                   : "hover:text-neutral-950 dark:hover:text-white"
@@ -226,8 +290,9 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
             </button>
             <button
               id="tab-upload-file"
+              type="button"
               onClick={() => setActiveTab("file")}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all ${
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
                 activeTab === "file"
                   ? "bg-white dark:bg-[#1E2330] text-neutral-950 dark:text-white font-semibold shadow-xs"
                   : "hover:text-neutral-950 dark:hover:text-white"
@@ -238,8 +303,9 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
             </button>
             <button
               id="tab-upload-image"
+              type="button"
               onClick={() => setActiveTab("image")}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all ${
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
                 activeTab === "image"
                   ? "bg-white dark:bg-[#1E2330] text-neutral-950 dark:text-white font-semibold shadow-xs"
                   : "hover:text-neutral-950 dark:hover:text-white"
@@ -251,7 +317,7 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
           </div>
 
           <div className="text-xs text-neutral-400 dark:text-neutral-500 font-mono">
-            Accepts PDF, TXT, MD, PNG, JPG, WEBP
+            PDF, TXT, MD, PNG, JPG, WEBP · Max 4 MB
           </div>
         </div>
 
@@ -269,7 +335,7 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
               />
               <div className="mt-2 flex items-center justify-between text-xs text-neutral-400 dark:text-neutral-500 font-mono">
                 <span>Raw unedited communication</span>
-                <span>{sourceText.length} characters</span>
+                <span>{sourceText.length.toLocaleString()} / 40,000 characters</span>
               </div>
             </div>
           )}
@@ -278,7 +344,15 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
             <div className="space-y-4">
               <div
                 onClick={() => fileInputRef.current?.click()}
-                className="border-2 border-dashed border-neutral-300 dark:border-neutral-700 hover:border-neutral-500 dark:hover:border-neutral-500 rounded-2xl p-8 text-center cursor-pointer transition-colors bg-neutral-50/50 dark:bg-[#161B24] hover:bg-neutral-50 dark:hover:bg-[#1A202C]"
+                onDragOver={handleDragOver}
+                onDragEnter={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                className={`border-2 border-dashed rounded-2xl p-8 text-center cursor-pointer transition-colors ${
+                  isDragging
+                    ? "border-neutral-900 dark:border-white bg-neutral-100 dark:bg-[#1E2433]"
+                    : "border-neutral-300 dark:border-neutral-700 hover:border-neutral-500 dark:hover:border-neutral-500 bg-neutral-50/50 dark:bg-[#161B24] hover:bg-neutral-50 dark:hover:bg-[#1A202C]"
+                }`}
               >
                 <div className="w-12 h-12 rounded-2xl bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 flex items-center justify-center mx-auto mb-3">
                   {activeTab === "file" ? (
@@ -288,14 +362,16 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
                   )}
                 </div>
                 <h4 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                  {activeTab === "file"
+                  {isDragging
+                    ? "Drop files here to attach"
+                    : activeTab === "file"
                     ? "Click or drag documents to upload"
-                    : "Upload client screenshots or mockups"}
+                    : "Click or drag client screenshots or mockups"}
                 </h4>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1 max-w-sm mx-auto">
                   {activeTab === "file"
-                    ? "Accepts PDF, TXT, MD"
-                    : "Accepts PNG, JPG, WEBP. AI inspects text and visual layout."}
+                    ? "Accepts PDF, TXT, MD (up to 4 MB total)"
+                    : "Accepts PNG, JPG, WEBP. AI inspects text and visual layout (up to 4 MB total)."}
                 </p>
                 <input
                   ref={fileInputRef}
@@ -311,11 +387,11 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
                 />
               </div>
 
-              {/* Elegant File Pills/Cards */}
+              {/* Uploaded File Pills */}
               {files.length > 0 && (
                 <div className="space-y-2">
                   <span className="text-xs font-mono uppercase text-neutral-400 dark:text-neutral-500">
-                    Uploaded Sources ({files.length})
+                    Uploaded Sources ({files.length}/{MAX_FILES})
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {files.map((f) => (
@@ -333,8 +409,10 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
                           </span>
                         </div>
                         <button
+                          type="button"
                           onClick={() => handleRemoveFile(f.id)}
-                          className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 p-1"
+                          className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 p-1 cursor-pointer"
+                          aria-label={`Remove ${f.name}`}
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -385,7 +463,7 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
                 <button
                   type="button"
                   onClick={onCancel}
-                  className="px-4 py-2.5 text-xs font-semibold text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white"
+                  className="px-4 py-2.5 text-xs font-semibold text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -404,7 +482,7 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
         </div>
       </div>
 
-      {/* Preview Below: "WHAT BRIEFLY WILL FIND" preview */}
+      {/* Preview Below */}
       <div className="mt-8 p-6 sm:p-8 bg-white dark:bg-[#13161F] rounded-2xl border border-neutral-200/80 dark:border-neutral-800">
         <span className="text-[11px] font-mono font-bold uppercase tracking-widest text-neutral-400 dark:text-neutral-500 block mb-4">
           WHAT BRIEFLY WILL FIND
@@ -434,7 +512,7 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
         </div>
       </div>
 
-      {/* AI PROCESSING SCREEN (MODAL WITH VERTICAL 01-06 PROCESS & VISIBLE SOURCE) */}
+      {/* AI PROCESSING MODAL */}
       <AnimatePresence>
         {isProcessing && (
           <motion.div
@@ -449,7 +527,6 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
               exit={{ scale: 0.95, opacity: 0 }}
               className="w-full max-w-2xl bg-white dark:bg-[#13161F] rounded-3xl p-6 sm:p-8 shadow-2xl border border-neutral-200 dark:border-neutral-800 text-neutral-900 dark:text-neutral-100 max-h-[90vh] overflow-y-auto"
             >
-              {/* Header: "ANALYZING YOUR REQUEST" */}
               <div className="flex items-center justify-between pb-4 border-b border-neutral-100 dark:border-neutral-800 mb-6">
                 <div>
                   <h3 className="text-base font-extrabold text-neutral-950 dark:text-white uppercase font-sans tracking-tight">
@@ -464,7 +541,6 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
                 </span>
               </div>
 
-              {/* Vertical Process: 01 to 06 */}
               <div className="space-y-2.5 mb-6">
                 {VERTICAL_PROCESSING_STAGES.map((stage, idx) => {
                   const isDone = currentStage > idx;
@@ -505,7 +581,6 @@ export function CreateBriefCanvas({ onBriefGenerated, onCancel }: CreateBriefCan
                 })}
               </div>
 
-              {/* Original Client Message Remains Visible */}
               <div className="pt-4 border-t border-neutral-100 dark:border-neutral-800">
                 <span className="text-[10px] font-mono uppercase font-bold text-neutral-400 dark:text-neutral-500 block mb-1.5">
                   Source Input Under Analysis:

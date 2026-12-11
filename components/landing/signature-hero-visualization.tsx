@@ -124,7 +124,11 @@ export const STATUS_STATES = [
   "Brief ready for review",
 ];
 
-export function SignatureHeroVisualization() {
+export function SignatureHeroVisualization({
+  onViewSampleBrief,
+}: {
+  onViewSampleBrief?: () => void;
+} = {}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const phraseRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -255,43 +259,40 @@ export function SignatureHeroVisualization() {
         </defs>
       </svg>
 
-      {/* TOP SYSTEM BAR - FLOATING HEADER WITH ANTIQUE-WHITE BACKGROUND */}
-      <div
-        className="px-5 py-3 border-b border-[#E5D7C3] dark:border-neutral-800 flex items-center justify-between text-xs relative z-10 shadow-2xs"
-        style={{ backgroundColor: "antiquewhite" }}
-      >
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5">
+      {/* TOP SYSTEM BAR - ADAPTIVE LIGHT/DARK HEADER */}
+      <div className="px-5 py-3 border-b border-[#E5D7C3] dark:border-neutral-800 bg-[#F7EFE2] dark:bg-[#171B26] flex items-center justify-between gap-2 text-xs relative z-10 shadow-2xs transition-colors">
+        <div className="flex items-center gap-3 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 shrink-0">
             <span className="w-2.5 h-2.5 rounded-full bg-[#FF5F56] border border-[#E0443E]/50 shadow-2xs" />
             <span className="w-2.5 h-2.5 rounded-full bg-[#FFBD2E] border border-[#DEA123]/50 shadow-2xs" />
             <span className="w-2.5 h-2.5 rounded-full bg-[#27C93F] border border-[#1AAB29]/50 shadow-2xs" />
           </div>
-          <div className="flex items-center gap-2 pl-2 border-l border-neutral-300/80 dark:border-neutral-400/40">
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-800">
+          <div className="flex items-center gap-2 pl-2 border-l border-neutral-300/80 dark:border-neutral-700 whitespace-nowrap">
+            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-300">
               MESSY INPUT
             </span>
-            <span className="text-neutral-400 font-mono">→</span>
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-800">
+            <span className="text-neutral-400 dark:text-neutral-600 font-mono">→</span>
+            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-300">
               EXTRACTION
             </span>
-            <span className="text-neutral-400 font-mono">→</span>
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-800">
+            <span className="text-neutral-400 dark:text-neutral-600 font-mono">→</span>
+            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-300">
               INTERPRETATION
             </span>
-            <span className="text-neutral-400 font-mono">→</span>
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-800">
+            <span className="text-neutral-400 dark:text-neutral-600 font-mono">→</span>
+            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-300">
               STRUCTURED BRIEF
             </span>
-            <span className="text-neutral-400 font-mono">→</span>
-            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-950 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 animate-pulse" />
+            <span className="text-neutral-400 dark:text-neutral-600 font-mono">→</span>
+            <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-neutral-950 dark:text-white flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400 animate-pulse" />
               EXECUTION
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="hidden sm:inline-block text-[11px] text-neutral-600 font-mono">
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="hidden sm:inline-block text-[11px] text-neutral-600 dark:text-neutral-400 font-mono">
             {hoveredItemId
               ? "Inspecting link"
               : isAutoCycling
@@ -300,17 +301,17 @@ export function SignatureHeroVisualization() {
           </span>
           <button
             onClick={() => setIsAutoCycling(!isAutoCycling)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-mono font-medium text-neutral-800 hover:bg-white/80 border border-neutral-300/80 bg-white/50 transition-colors cursor-pointer shadow-2xs"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-mono font-medium text-neutral-800 dark:text-neutral-200 hover:bg-white/80 dark:hover:bg-neutral-800 border border-neutral-300/80 dark:border-neutral-700 bg-white/50 dark:bg-neutral-900/60 transition-colors cursor-pointer shadow-2xs"
             title={isAutoCycling ? "Pause auto-loop" : "Resume auto-loop"}
           >
             {isAutoCycling ? (
               <>
-                <RotateCcw className="w-3 h-3 text-neutral-600" />
+                <RotateCcw className="w-3 h-3 text-neutral-600 dark:text-neutral-400" />
                 <span>Pause</span>
               </>
             ) : (
               <>
-                <Play className="w-3 h-3 text-emerald-600" />
+                <Play className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                 <span>Auto-play</span>
               </>
             )}
@@ -805,15 +806,15 @@ export function SignatureHeroVisualization() {
                     <span>Deliverable Formats Ready:</span>
                   </span>
                   <span className="text-emerald-600 dark:text-emerald-400 font-mono font-semibold text-[10px]">
-                    ● 3 synced targets
+                    ● 3 export formats
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px]">
                   <div className="p-1 rounded bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 font-medium">
-                    Linear Issues
+                    Client Markdown
                   </div>
                   <div className="p-1 rounded bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 font-medium">
-                    Jira Epics
+                    Public Share Link
                   </div>
                   <div className="p-1 rounded bg-white dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 text-neutral-800 dark:text-neutral-200 font-medium">
                     Client PDF
@@ -826,10 +827,14 @@ export function SignatureHeroVisualization() {
           {/* Micro Footer Action */}
           <div className="mt-2 pt-2 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between text-[10px] font-mono text-neutral-400 dark:text-neutral-500">
             <span>Linked to active brief &ldquo;{currentItem.title}&rdquo;</span>
-            <span className="flex items-center gap-0.5 text-neutral-700 dark:text-neutral-300 font-semibold hover:underline cursor-pointer">
-              <span>View full sprint plan</span>
+            <button
+              type="button"
+              onClick={onViewSampleBrief}
+              className="flex items-center gap-0.5 text-neutral-700 dark:text-neutral-300 font-semibold hover:underline cursor-pointer"
+            >
+              <span>Inspect full sample brief</span>
               <ChevronRight className="w-3 h-3" />
-            </span>
+            </button>
           </div>
         </div>
       </div>

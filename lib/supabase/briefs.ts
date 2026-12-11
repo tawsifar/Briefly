@@ -1,14 +1,27 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ProjectBrief } from "@/lib/types";
+import { isSampleBriefId } from "@/lib/storage";
 
-function safeIsoDate(d?: any): string {
+function safeIsoDate(d?: unknown): string {
   if (!d) return new Date().toISOString();
   try {
-    const parsed = new Date(d);
+    const parsed = new Date(d as string | number | Date);
     return isNaN(parsed.getTime()) ? new Date().toISOString() : parsed.toISOString();
   } catch {
     return new Date().toISOString();
   }
+}
+
+/**
+ * Strips raw internal client communication & private uploaded file metadata before publishing a public share snapshot.
+ */
+export function sanitizeBriefForSharing(brief: ProjectBrief): ProjectBrief {
+  return {
+    ...brief,
+    source_text: "",
+    source_files: [],
+    is_shared: true,
+  };
 }
 
 /**
@@ -17,26 +30,22 @@ function safeIsoDate(d?: any): string {
 export async function fetchUserBriefs(
   supabase: SupabaseClient
 ): Promise<ProjectBrief[]> {
-  try {
-    const { data, error } = await supabase
-      .from("briefs")
-      .select("*")
-      .order("updated_at", { ascending: false });
+  const { data, error } = await supabase
+    .from("briefs")
+    .select("*")
+    .order("updated_at", { ascending: false });
 
-    if (error) {
-      console.error("Error fetching briefs from Supabase:", error.message);
-      return [];
-    }
-
-    return (data || []).map(rowToBrief);
-  } catch (err: any) {
-    console.error("Exception fetching briefs from Supabase:", err);
-    return [];
+  if (error) {
+    console.error("Error fetching briefs from Supabase:", error.message);
+    throw new Error(`Could not load your cloud briefs: ${error.message}`);
   }
+
+  return (data || []).map(rowToBrief);
 }
 
 /**
  * Save (upsert) a brief to the database for the authenticated user.
+ * Keeps the public shared_briefs snapshot synchronized when is_shared is true.
  */
 export async function saveBriefToDb(
   supabase: SupabaseClient,
@@ -52,9 +61,11 @@ export async function saveBriefToDb(
         id: brief.id,
         user_id: userId,
         title: brief.title || "Untitled Brief",
-        status: brief.status || "draft",
+        status: brief.status || "NEEDS REVIEW",
         source_text: brief.source_text || "",
         brief_data: brief,
+        is_shared: Boolean(brief.is_shared),
+        shared_at: brief.is_shared ? brief.shared_at || now : null,
         updated_at: now,
       },
       { onConflict: "id,user_id" }
@@ -67,16 +78,119 @@ export async function saveBriefToDb(
     throw new Error(`Failed to save brief to database: ${error.message}`);
   }
 
-  return rowToBrief(data);
+  const saved = rowToBrief(data);
+
+  if (saved.is_shared) {
+    const publicSnapshot = sanitizeBriefForSharing(saved);
+    const { error: shareErr } = await supabase.from("shared_briefs").upsert(
+      {
+        id: saved.id,
+        user_id: userId,
+        title: saved.title,
+        status: saved.status,
+        brief_data: publicSnapshot,
+        updated_at: now,
+      },
+      { onConflict: "id" }
+    );
+    if (shareErr) {
+      console.warn("Could not refresh shared brief snapshot:", shareErr.message);
+    }
+  }
+
+  return saved;
 }
 
 /**
- * Delete a brief from the database.
+ * Publish or unpublish a brief for cross-device public sharing at /share/[id].
+ */
+export async function setBriefSharedInDb(
+  supabase: SupabaseClient,
+  brief: ProjectBrief,
+  userId: string,
+  shared: boolean
+): Promise<ProjectBrief> {
+  const now = new Date().toISOString();
+  const nextBrief: ProjectBrief = {
+    ...brief,
+    is_shared: shared,
+    shared_at: shared ? brief.shared_at || now : null,
+    updated_at: now,
+  };
+
+  const saved = await saveBriefToDb(supabase, nextBrief, userId);
+
+  if (shared) {
+    const publicSnapshot = sanitizeBriefForSharing(saved);
+    const { error } = await supabase.from("shared_briefs").upsert(
+      {
+        id: saved.id,
+        user_id: userId,
+        title: saved.title,
+        status: saved.status,
+        brief_data: publicSnapshot,
+        updated_at: now,
+      },
+      { onConflict: "id" }
+    );
+    if (error) {
+      throw new Error(`Failed to publish share link: ${error.message}`);
+    }
+  } else {
+    const { error } = await supabase
+      .from("shared_briefs")
+      .delete()
+      .eq("id", saved.id);
+    if (error) {
+      throw new Error(`Failed to disable share link: ${error.message}`);
+    }
+  }
+
+  return saved;
+}
+
+/**
+ * Fetch a publicly shared brief snapshot by ID (works for anonymous visitors).
+ */
+export async function fetchSharedBriefById(
+  supabase: SupabaseClient,
+  briefId: string
+): Promise<ProjectBrief | null> {
+  const { data, error } = await supabase
+    .from("shared_briefs")
+    .select("id, title, status, brief_data, created_at, updated_at")
+    .eq("id", briefId)
+    .single();
+
+  if (error) {
+    if (error.code === "PGRST116") return null;
+    console.error("Error fetching shared brief:", error.message);
+    return null;
+  }
+
+  const row = data as Pick<BriefRow, "id" | "title" | "status" | "brief_data" | "created_at" | "updated_at">;
+  return {
+    ...row.brief_data,
+    id: row.id,
+    title: row.title,
+    status: row.brief_data.status || (row.status as ProjectBrief["status"]),
+    source_text: "",
+    source_files: [],
+    is_shared: true,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+/**
+ * Delete a brief from the database and revoke any public share snapshot.
  */
 export async function deleteBriefFromDb(
   supabase: SupabaseClient,
   briefId: string
 ): Promise<void> {
+  await supabase.from("shared_briefs").delete().eq("id", briefId);
+
   const { error } = await supabase.from("briefs").delete().eq("id", briefId);
 
   if (error) {
@@ -86,7 +200,7 @@ export async function deleteBriefFromDb(
 }
 
 /**
- * Fetch a single brief by ID.
+ * Fetch a single private brief by ID (owner only via RLS).
  */
 export async function getBriefByIdFromDb(
   supabase: SupabaseClient,
@@ -99,7 +213,7 @@ export async function getBriefByIdFromDb(
     .single();
 
   if (error) {
-    if (error.code === "PGRST116") return null; // Not found
+    if (error.code === "PGRST116") return null;
     console.error("Error fetching brief from Supabase:", error.message);
     return null;
   }
@@ -108,8 +222,8 @@ export async function getBriefByIdFromDb(
 }
 
 /**
- * Migrate localStorage briefs into the user's Supabase account.
- * Skips briefs that already exist (by ID) or upserts them safely.
+ * Migrate user-authored localStorage briefs into the user's Supabase account.
+ * Explicitly skips built-in demo sample briefs so new accounts stay clean.
  */
 export async function migrateLocalBriefsToDb(
   supabase: SupabaseClient,
@@ -118,17 +232,19 @@ export async function migrateLocalBriefsToDb(
 ): Promise<number> {
   if (!localBriefs || !localBriefs.length) return 0;
 
-  // Filter out any invalid items
-  const validBriefs = localBriefs.filter((b) => b && b.id && b.title);
+  const validBriefs = localBriefs.filter(
+    (b) => b && b.id && b.title && !isSampleBriefId(b.id)
+  );
   if (!validBriefs.length) return 0;
 
   const rows = validBriefs.map((brief) => ({
     id: brief.id,
     user_id: userId,
     title: brief.title,
-    status: brief.status || "draft",
+    status: brief.status || "NEEDS REVIEW",
     source_text: brief.source_text || "",
     brief_data: brief,
+    is_shared: false,
     created_at: safeIsoDate(brief.created_at),
     updated_at: safeIsoDate(brief.updated_at),
   }));
@@ -144,7 +260,7 @@ export async function migrateLocalBriefsToDb(
     }
 
     return rows.length;
-  } catch (err: any) {
+  } catch (err) {
     console.warn("Exception migrating local briefs:", err);
     return 0;
   }
@@ -159,6 +275,8 @@ interface BriefRow {
   status: string;
   source_text: string;
   brief_data: ProjectBrief;
+  is_shared?: boolean;
+  shared_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -169,6 +287,8 @@ function rowToBrief(row: BriefRow): ProjectBrief {
     id: row.id,
     title: row.title,
     status: row.brief_data.status || (row.status as ProjectBrief["status"]),
+    is_shared: Boolean(row.is_shared ?? row.brief_data.is_shared),
+    shared_at: row.shared_at ?? row.brief_data.shared_at ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };

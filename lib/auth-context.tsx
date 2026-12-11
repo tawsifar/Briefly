@@ -1,51 +1,83 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useMemo } from "react";
+import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { getSupabaseConfig } from "@/lib/supabase/config";
 import type { User, Session, SupabaseClient, AuthError } from "@supabase/supabase-js";
+
+export type AuthModalMode = "signin" | "signup" | "forgot" | "update_password";
 
 interface AuthContextType {
   user: User | null;
   session: Session | null;
   loading: boolean;
-  supabase: SupabaseClient;
-  signInWithEmail: (email: string, password: string) => Promise<{ error: AuthError | null }>;
+  isConfigured: boolean;
+  supabase: SupabaseClient | null;
+  authModalOpen: boolean;
+  authModalMode: AuthModalMode;
+  openAuthModal: (mode?: AuthModalMode) => void;
+  closeAuthModal: () => void;
+  setAuthModalMode: (mode: AuthModalMode) => void;
+  signInWithEmail: (email: string, password: string) => Promise<{ error: AuthError | Error | null }>;
   signUpWithEmail: (
     email: string,
     password: string,
     fullName?: string
-  ) => Promise<{ error: AuthError | null; user?: User | null }>;
-  signInWithGoogle: () => Promise<{ error: AuthError | null }>;
+  ) => Promise<{ error: AuthError | Error | null; user?: User | null }>;
+  signInWithGoogle: (nextPath?: string) => Promise<{ error: AuthError | Error | null }>;
+  resetPasswordForEmail: (email: string) => Promise<{ error: AuthError | Error | null }>;
+  updatePassword: (newPassword: string) => Promise<{ error: AuthError | Error | null }>;
   signOut: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const { isConfigured } = useMemo(() => getSupabaseConfig(), []);
+  const supabase = useMemo<SupabaseClient | null>(() => {
+    if (!isConfigured) return null;
+    try {
+      return createClient();
+    } catch {
+      return null;
+    }
+  }, [isConfigured]);
+
   const [user, setUser] = useState<User | null>(null);
   const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(Boolean(supabase));
 
-  // Memoize supabase browser client instance
-  const supabase = useMemo(() => createClient(), []);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>("signin");
+
+  const openAuthModal = useCallback((mode: AuthModalMode = "signin") => {
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
+  }, []);
+
+  const closeAuthModal = useCallback(() => {
+    setAuthModalOpen(false);
+  }, []);
 
   useEffect(() => {
+    if (!supabase) {
+      return;
+    }
+
     let mounted = true;
 
-    // Safety timeout: ensure loading becomes false after at most 2.5s even if network is slow
     const timeoutId = setTimeout(() => {
       if (mounted) {
         setLoading(false);
       }
-    }, 2500);
+    }, 3500);
 
-    // Get the initial session
     supabase.auth
       .getSession()
-      .then(({ data: { session } }) => {
+      .then(({ data: { session: currentSession } }) => {
         if (mounted) {
-          setSession(session);
-          setUser(session?.user ?? null);
+          setSession(currentSession);
+          setUser(currentSession?.user ?? null);
           setLoading(false);
         }
       })
@@ -54,14 +86,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (mounted) setLoading(false);
       });
 
-    // Listen for auth state changes (e.g. sign in, sign out, token refresh, OAuth redirect)
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (mounted) {
-        setSession(session);
-        setUser(session?.user ?? null);
-        setLoading(false);
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
+      if (!mounted) return;
+      setSession(nextSession);
+      setUser(nextSession?.user ?? null);
+      setLoading(false);
+      if (event === "PASSWORD_RECOVERY") {
+        setAuthModalMode("update_password");
+        setAuthModalOpen(true);
       }
     });
 
@@ -72,75 +106,122 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [supabase]);
 
-  const signInWithEmail = async (email: string, password: string) => {
-    try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
-      return { error };
-    } catch (err: any) {
-      return { error: err };
-    }
-  };
-
-  const signUpWithEmail = async (email: string, password: string, fullName?: string) => {
-    try {
-      const { data, error } = await supabase.auth.signUp({
-        email: email.trim(),
-        password,
-        options: {
-          data: {
-            full_name: fullName?.trim() || "",
-          },
-        },
-      });
-      return { error, user: data?.user };
-    } catch (err: any) {
-      return { error: err, user: null };
-    }
-  };
-
-  const signInWithGoogle = async () => {
-    try {
-      const origin = typeof window !== "undefined" ? window.location.origin : "";
-      const redirectTo = `${origin}/auth/callback`;
-      const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo,
-          queryParams: {
-            access_type: "offline",
-            prompt: "select_account",
-          },
-        },
-      });
-
-      if (error) {
+  const signInWithEmail = useCallback(
+    async (email: string, password: string) => {
+      if (!supabase) return { error: new Error("Authentication service is not configured.") };
+      try {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
         return { error };
+      } catch (err: unknown) {
+        return { error: err instanceof Error ? err : new Error("Sign-in failed.") };
       }
+    },
+    [supabase]
+  );
 
-      // If data.url is returned, explicitly trigger browser navigation
-      if (data?.url && typeof window !== "undefined") {
-        window.location.assign(data.url);
+  const signUpWithEmail = useCallback(
+    async (email: string, password: string, fullName?: string) => {
+      if (!supabase) return { error: new Error("Authentication service is not configured."), user: null };
+      try {
+        const origin = typeof window !== "undefined" ? window.location.origin : "";
+        const emailRedirectTo = origin
+          ? `${origin}/auth/callback?next=${encodeURIComponent("/?view=dashboard")}`
+          : undefined;
+        const { data, error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            emailRedirectTo,
+            data: {
+              full_name: fullName?.trim() || "",
+            },
+          },
+        });
+        return { error, user: data?.user };
+      } catch (err: unknown) {
+        return { error: err instanceof Error ? err : new Error("Sign-up failed."), user: null };
       }
+    },
+    [supabase]
+  );
 
-      return { error: null };
-    } catch (err: any) {
-      return { error: err };
-    }
-  };
+  const signInWithGoogle = useCallback(
+    async (nextPath = "/?view=dashboard") => {
+      if (!supabase) return { error: new Error("Authentication service is not configured.") };
+      try {
+        const origin = typeof window !== "undefined" ? window.location.origin : "";
+        const safeNext = nextPath.startsWith("/") && !nextPath.startsWith("//") ? nextPath : "/?view=dashboard";
+        const redirectTo = `${origin}/auth/callback?next=${encodeURIComponent(safeNext)}`;
+        const { data, error } = await supabase.auth.signInWithOAuth({
+          provider: "google",
+          options: {
+            redirectTo,
+            queryParams: {
+              access_type: "offline",
+              prompt: "select_account",
+            },
+          },
+        });
 
-  const signOut = async () => {
+        if (error) {
+          return { error };
+        }
+
+        if (data?.url && typeof window !== "undefined") {
+          window.location.assign(data.url);
+        }
+
+        return { error: null };
+      } catch (err: unknown) {
+        return { error: err instanceof Error ? err : new Error("Google sign-in failed.") };
+      }
+    },
+    [supabase]
+  );
+
+  const resetPasswordForEmail = useCallback(
+    async (email: string) => {
+      if (!supabase) return { error: new Error("Authentication service is not configured.") };
+      try {
+        const origin = typeof window !== "undefined" ? window.location.origin : "";
+        const redirectTo = `${origin}/auth/callback?next=${encodeURIComponent("/?view=dashboard&recovery=true")}`;
+        const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo,
+        });
+        return { error };
+      } catch (err: unknown) {
+        return { error: err instanceof Error ? err : new Error("Could not send password reset email.") };
+      }
+    },
+    [supabase]
+  );
+
+  const updatePassword = useCallback(
+    async (newPassword: string) => {
+      if (!supabase) return { error: new Error("Authentication service is not configured.") };
+      try {
+        const { error } = await supabase.auth.updateUser({ password: newPassword });
+        return { error };
+      } catch (err: unknown) {
+        return { error: err instanceof Error ? err : new Error("Could not update password.") };
+      }
+    },
+    [supabase]
+  );
+
+  const signOut = useCallback(async () => {
     try {
-      await supabase.auth.signOut();
+      await supabase?.auth.signOut();
     } catch (err) {
       console.error("Sign out error:", err);
     } finally {
       setUser(null);
       setSession(null);
     }
-  };
+  }, [supabase]);
 
   return (
     <AuthContext.Provider
@@ -148,10 +229,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         session,
         loading,
+        isConfigured: Boolean(supabase),
         supabase,
+        authModalOpen,
+        authModalMode,
+        openAuthModal,
+        closeAuthModal,
+        setAuthModalMode,
         signInWithEmail,
         signUpWithEmail,
         signInWithGoogle,
+        resetPasswordForEmail,
+        updatePassword,
         signOut,
       }}
     >
@@ -168,9 +257,6 @@ export function useAuth() {
   return context;
 }
 
-/**
- * Returns the user's display name from metadata or email.
- */
 export function getUserDisplayName(user: User | null): string {
   if (!user) return "there";
   const meta = user.user_metadata;
@@ -180,9 +266,6 @@ export function getUserDisplayName(user: User | null): string {
   return "there";
 }
 
-/**
- * Returns the user's avatar URL from Google or Supabase metadata.
- */
 export function getUserAvatarUrl(user: User | null): string | null {
   if (!user) return null;
   return user.user_metadata?.avatar_url || user.user_metadata?.picture || null;

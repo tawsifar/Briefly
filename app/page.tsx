@@ -11,11 +11,13 @@ import { ToastProvider, useToast } from "@/components/ui/toast";
 import { ProjectBrief } from "@/lib/types";
 import {
   getStoredBriefs,
+  getUserLocalBriefs,
+  clearUserLocalBriefs,
   subscribeToBriefs,
-  getActiveBriefId,
   setActiveBriefId,
   saveBrief,
   deleteBrief,
+  isSampleBriefId,
 } from "@/lib/storage";
 import { SAMPLE_ACME_BRIEF, INITIAL_BRIEFS_LIST } from "@/lib/sample-data";
 import { useAuth } from "@/lib/auth-context";
@@ -24,137 +26,275 @@ import {
   saveBriefToDb,
   deleteBriefFromDb,
   migrateLocalBriefsToDb,
+  setBriefSharedInDb,
 } from "@/lib/supabase/briefs";
 
-type AppView = "landing" | "dashboard" | "create" | "brief";
+export type AppView = "landing" | "dashboard" | "create" | "brief";
+
+const VALID_VIEWS = new Set<AppView>(["landing", "dashboard", "create", "brief"]);
 
 function getServerBriefs() {
   return INITIAL_BRIEFS_LIST;
 }
 
+function parseUrlRoute(): { view: AppView | null; briefId: string | null } {
+  if (typeof window === "undefined") return { view: null, briefId: null };
+  const params = new URLSearchParams(window.location.search);
+  const rawView = params.get("view") as AppView | null;
+  const view = rawView && VALID_VIEWS.has(rawView) ? rawView : null;
+  const briefId = params.get("id");
+  return { view, briefId };
+}
+
+function buildUrlForRoute(view: AppView, briefId?: string | null): string {
+  if (view === "landing") return "/?view=landing";
+  if (view === "dashboard") return "/?view=dashboard";
+  if (view === "create") return "/?view=create";
+  if (view === "brief" && briefId) {
+    return `/?view=brief&id=${encodeURIComponent(briefId)}`;
+  }
+  return "/?view=brief";
+}
+
 function MainApp() {
-  const { user, loading: authLoading, supabase } = useAuth();
+  const { user, loading: authLoading, supabase, openAuthModal } = useAuth();
   const { showToast } = useToast();
 
-  const [currentView, setCurrentView] = useState<AppView>("landing");
+  const [currentView, setCurrentView] = useState<AppView>(() => {
+    const parsed = parseUrlRoute();
+    return parsed.view ?? "landing";
+  });
+  const [explicitLanding, setExplicitLanding] = useState<boolean>(() => {
+    return parseUrlRoute().view === "landing";
+  });
+
   const localBriefs = useSyncExternalStore(subscribeToBriefs, getStoredBriefs, getServerBriefs);
 
   // Supabase cloud briefs state for authenticated users
-  const [cloudBriefs, setCloudBriefs] = useState<ProjectBrief[] | null>(null);
-  const [loadingCloudBriefs, setLoadingCloudBriefs] = useState<boolean>(false);
-  const [activeBriefIdState, setActiveBriefIdState] = useState<string>(SAMPLE_ACME_BRIEF.id);
+  const [cloudBriefs, setCloudBriefs] = useState<ProjectBrief[]>([]);
+  const [syncedUserId, setSyncedUserId] = useState<string | null>(null);
+  const [syncFailed, setSyncFailed] = useState<boolean>(false);
+  const [activeBriefIdState, setActiveBriefIdState] = useState<string>(() => {
+    return parseUrlRoute().briefId || SAMPLE_ACME_BRIEF.id;
+  });
 
-  // Track whether we migrated local briefs for this user session
   const migratedForUserRef = useRef<string | null>(null);
+  const prevUserIdRef = useRef<string | null>(null);
 
-  // Fetch or sync user briefs whenever user changes
-  const syncUserBriefs = useCallback(async () => {
-    if (!user) {
-      setCloudBriefs(null);
-      setLoadingCloudBriefs(false);
-      return;
-    }
-
-    setLoadingCloudBriefs(true);
-    try {
-      // If user just logged in and has not yet migrated local work, sync local briefs to cloud
-      if (migratedForUserRef.current !== user.id) {
-        const stored = getStoredBriefs();
-        // Only migrate if there are local briefs
-        if (stored && stored.length > 0) {
-          await migrateLocalBriefsToDb(supabase, stored, user.id);
+  const navigateTo = useCallback(
+    (view: AppView, briefId?: string, replace = false) => {
+      setCurrentView(view);
+      setExplicitLanding(view === "landing");
+      if (briefId) {
+        setActiveBriefIdState(briefId);
+        setActiveBriefId(briefId);
+      }
+      if (typeof window !== "undefined") {
+        const nextUrl = buildUrlForRoute(view, briefId ?? activeBriefIdState);
+        if (replace) {
+          window.history.replaceState({ view, briefId }, "", nextUrl);
+        } else {
+          window.history.pushState({ view, briefId }, "", nextUrl);
         }
-        migratedForUserRef.current = user.id;
       }
+    },
+    [activeBriefIdState]
+  );
 
-      // Fetch fresh briefs from Supabase
-      const remote = await fetchUserBriefs(supabase);
-      setCloudBriefs(remote);
-
-      // If user has briefs, select the most recent one
-      if (remote.length > 0) {
-        setActiveBriefIdState(remote[0].id);
-        setActiveBriefId(remote[0].id);
+  // Handle browser Back/Forward navigation
+  useEffect(() => {
+    const onPopState = () => {
+      const { view, briefId } = parseUrlRoute();
+      setCurrentView(view ?? (user ? "dashboard" : "landing"));
+      setExplicitLanding(view === "landing");
+      if (briefId) {
+        setActiveBriefIdState(briefId);
       }
-    } catch (err: any) {
-      console.error("Error syncing user briefs from Supabase:", err);
-      showToast("Could not load cloud briefs: " + (err.message || "Unknown error"), "error");
-    } finally {
-      setLoadingCloudBriefs(false);
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [user]);
+
+  // Surface OAuth callback errors and password recovery deep-links once on load
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const authError = params.get("auth_error");
+    const isRecovery = params.get("recovery") === "true";
+
+    if (authError) {
+      showToast(authError, "error");
+      params.delete("auth_error");
+      const cleanSearch = params.toString();
+      window.history.replaceState({}, "", cleanSearch ? `/?${cleanSearch}` : "/");
     }
-  }, [user, supabase, showToast]);
+
+    if (isRecovery) {
+      openAuthModal("update_password");
+      params.delete("recovery");
+      const cleanSearch = params.toString();
+      window.history.replaceState({}, "", cleanSearch ? `/?${cleanSearch}` : "/?view=dashboard");
+    }
+  }, [showToast, openAuthModal]);
+
+  // Route signed-in users landing on bare "/" directly to their dashboard
+  useEffect(() => {
+    if (authLoading) return;
+    if (user && !explicitLanding && parseUrlRoute().view === null) {
+      const id = window.setTimeout(() => {
+        navigateTo("dashboard", undefined, true);
+      }, 0);
+      return () => window.clearTimeout(id);
+    }
+  }, [authLoading, user, explicitLanding, navigateTo]);
+
+  // Clear local user-authored cache when signing out so private briefs never leak on shared browsers
+  useEffect(() => {
+    const currentId = user?.id ?? null;
+    if (prevUserIdRef.current && !currentId) {
+      clearUserLocalBriefs();
+    }
+    prevUserIdRef.current = currentId;
+  }, [user?.id]);
+
+  // Fetch & migrate briefs whenever an authenticated user session is ready
+  const runCloudSync = useCallback(
+    async (userId: string) => {
+      if (!supabase) return;
+      try {
+        if (migratedForUserRef.current !== userId) {
+          const userLocalBriefs = getUserLocalBriefs();
+          if (userLocalBriefs.length > 0) {
+            const migratedCount = await migrateLocalBriefsToDb(supabase, userLocalBriefs, userId);
+            if (migratedCount > 0) {
+              clearUserLocalBriefs();
+              showToast(
+                `Synced ${migratedCount} local ${migratedCount === 1 ? "brief" : "briefs"} to your cloud workspace.`,
+                "info"
+              );
+            }
+          }
+          migratedForUserRef.current = userId;
+        }
+
+        const remote = await fetchUserBriefs(supabase);
+        setCloudBriefs(remote);
+        setSyncFailed(false);
+        setSyncedUserId(userId);
+
+        if (remote.length > 0 && !parseUrlRoute().briefId) {
+          setActiveBriefIdState((prev) =>
+            remote.some((b) => b.id === prev) ? prev : remote[0].id
+          );
+        }
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "Unknown error";
+        console.error("Error syncing user briefs from Supabase:", err);
+        setSyncFailed(true);
+        setSyncedUserId(userId);
+        showToast(message, "error");
+      }
+    },
+    [supabase, showToast]
+  );
 
   useEffect(() => {
-    if (!authLoading) {
-      syncUserBriefs();
-    }
-  }, [user?.id, authLoading, syncUserBriefs]);
+    if (authLoading || !user?.id || !supabase) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (active) {
+        void runCloudSync(user.id);
+      }
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [user?.id, authLoading, supabase, runCloudSync]);
 
-  // Determine current effective briefs list
-  const effectiveBriefs: ProjectBrief[] = user
-    ? cloudBriefs ?? []
-    : localBriefs;
+  const loadingCloudBriefs = Boolean(
+    user && supabase && syncedUserId !== user.id && !syncFailed
+  );
+
+  const effectiveBriefs: ProjectBrief[] = user ? cloudBriefs : localBriefs;
 
   const activeBrief =
     effectiveBriefs.find((b) => b.id === activeBriefIdState) ||
+    (activeBriefIdState === SAMPLE_ACME_BRIEF.id ? SAMPLE_ACME_BRIEF : null) ||
     effectiveBriefs[0] ||
     SAMPLE_ACME_BRIEF;
 
   const handleSelectBrief = (b: ProjectBrief) => {
-    setActiveBriefIdState(b.id);
-    setActiveBriefId(b.id);
-    setCurrentView("brief");
+    navigateTo("brief", b.id);
   };
 
   const handleBriefGenerated = async (newBrief: ProjectBrief) => {
-    // 1. Always save locally for instant responsiveness
-    saveBrief(newBrief);
-
-    // 2. If authenticated, persist directly to Supabase cloud memory
-    if (user) {
+    if (user && supabase) {
+      // Optimistically display in cloud list and persist directly to Supabase (keep guest localStorage clean)
+      setCloudBriefs((prev) => [newBrief, ...prev.filter((b) => b.id !== newBrief.id)]);
+      navigateTo("brief", newBrief.id);
       try {
         const saved = await saveBriefToDb(supabase, newBrief, user.id);
-        setCloudBriefs((prev) => [saved, ...(prev || []).filter((b) => b.id !== saved.id)]);
-      } catch (err) {
+        setCloudBriefs((prev) => [saved, ...prev.filter((b) => b.id !== saved.id)]);
+      } catch (err: unknown) {
         console.error("Failed to save brief to Supabase:", err);
+        // Keep a local fallback copy so the user never loses their work
+        saveBrief(newBrief);
+        showToast(
+          "Saved locally, but cloud sync failed. Check your connection and retry.",
+          "error"
+        );
       }
+    } else {
+      saveBrief(newBrief);
+      navigateTo("brief", newBrief.id);
     }
-
-    setActiveBriefIdState(newBrief.id);
-    setActiveBriefId(newBrief.id);
-    setCurrentView("brief");
   };
 
   const handleUpdateActiveBrief = async (updated: ProjectBrief) => {
-    // 1. Save to local storage
-    saveBrief(updated);
+    setActiveBriefIdState(updated.id);
 
-    // 2. If authenticated, persist update to Supabase
-    if (user) {
+    if (user && supabase && !isSampleBriefId(updated.id)) {
+      setCloudBriefs((prev) => prev.map((b) => (b.id === updated.id ? updated : b)));
       try {
         const saved = await saveBriefToDb(supabase, updated, user.id);
-        setCloudBriefs((prev) =>
-          (prev || []).map((b) => (b.id === saved.id ? saved : b))
-        );
-      } catch (err) {
+        setCloudBriefs((prev) => prev.map((b) => (b.id === saved.id ? saved : b)));
+      } catch (err: unknown) {
         console.error("Failed to update brief in Supabase:", err);
+        showToast("Could not sync changes to cloud. Please try again.", "error");
       }
+    } else {
+      saveBrief(updated);
     }
+  };
 
-    setActiveBriefIdState(updated.id);
+  const handleToggleShare = async (brief: ProjectBrief, share: boolean): Promise<boolean> => {
+    if (isSampleBriefId(brief.id)) {
+      return true;
+    }
+    if (!user || !supabase) {
+      showToast("Sign in to generate a shareable link that works on any device.", "info");
+      openAuthModal("signin");
+      return false;
+    }
+    try {
+      const saved = await setBriefSharedInDb(supabase, brief, user.id, share);
+      setCloudBriefs((prev) => [saved, ...prev.filter((b) => b.id !== saved.id)]);
+      return true;
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Could not update share settings.";
+      showToast(message, "error");
+      return false;
+    }
   };
 
   const handleDeleteBrief = async (briefId: string) => {
-    // 1. Delete from local storage
-    deleteBrief(briefId);
-
-    // 2. If authenticated, delete from Supabase
-    if (user) {
+    if (user && supabase) {
       await deleteBriefFromDb(supabase, briefId);
-      setCloudBriefs((prev) => (prev || []).filter((b) => b.id !== briefId));
+      setCloudBriefs((prev) => prev.filter((b) => b.id !== briefId));
+    } else {
+      deleteBrief(briefId);
     }
 
-    // If active brief was deleted, switch to another
     if (activeBriefIdState === briefId) {
       const remaining = effectiveBriefs.filter((b) => b.id !== briefId);
       const nextId = remaining[0]?.id || SAMPLE_ACME_BRIEF.id;
@@ -167,23 +307,28 @@ function MainApp() {
     const acme =
       effectiveBriefs.find((b) => b.id === SAMPLE_ACME_BRIEF.id) ||
       SAMPLE_ACME_BRIEF;
-    setActiveBriefIdState(acme.id);
-    setActiveBriefId(acme.id);
-    setCurrentView("brief");
+    navigateTo("brief", acme.id);
+  };
+
+  const handleRefreshBriefs = () => {
+    if (user?.id) {
+      setSyncedUserId(null);
+      void runCloudSync(user.id);
+    }
   };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FBFBFA] dark:bg-[#0D1117] text-neutral-900 dark:text-neutral-100 selection:bg-neutral-900 selection:text-white dark:selection:bg-white dark:selection:text-neutral-900 transition-colors">
       <Navbar
         currentView={currentView}
-        onNavigate={(v) => setCurrentView(v)}
+        onNavigate={(v) => navigateTo(v)}
         activeBriefId={activeBrief.id}
       />
 
       <main className="flex-1 w-full">
         {currentView === "landing" && (
           <LandingView
-            onCreateBrief={() => setCurrentView("create")}
+            onCreateBrief={() => navigateTo("create")}
             onViewSampleBrief={handleViewSampleBrief}
           />
         )}
@@ -192,8 +337,8 @@ function MainApp() {
           <DashboardView
             briefs={effectiveBriefs}
             onSelectBrief={handleSelectBrief}
-            onCreateBrief={() => setCurrentView("create")}
-            onRefreshBriefs={syncUserBriefs}
+            onCreateBrief={() => navigateTo("create")}
+            onRefreshBriefs={handleRefreshBriefs}
             onDeleteBrief={handleDeleteBrief}
             loading={loadingCloudBriefs}
           />
@@ -202,7 +347,7 @@ function MainApp() {
         {currentView === "create" && (
           <CreateBriefCanvas
             onBriefGenerated={handleBriefGenerated}
-            onCancel={() => setCurrentView("dashboard")}
+            onCancel={() => navigateTo("dashboard")}
           />
         )}
 
@@ -210,8 +355,9 @@ function MainApp() {
           <BriefView
             brief={activeBrief}
             onUpdateBrief={handleUpdateActiveBrief}
-            onBackToDashboard={() => setCurrentView("dashboard")}
-            onNewBrief={() => setCurrentView("create")}
+            onToggleShare={handleToggleShare}
+            onBackToDashboard={() => navigateTo("dashboard")}
+            onNewBrief={() => navigateTo("create")}
           />
         )}
       </main>
